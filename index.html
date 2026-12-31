@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Move WordPress to a New Domain or Hosting | Demo</title>
+  <link rel="icon" href="data:,">
+  <link rel="canonical" href="https://blog.zimin.dev/migrate-wordpress-new-domain-wp-cli-search-replace/">
+  <style>
+    /* demo page: background, font and form controls */
+    :root { color-scheme: dark; }
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; padding: 24px; font: 1rem/1.5 system-ui, sans-serif; color: #e6edf3; background: #0d1117; }
+    a { color: #79c0ff; }
+    code { padding: 2px 6px; background: #21262d; border-radius: 5px; }
+    button { padding: 11px 20px; font: inherit; color: #fff; background: #1f6feb; border: 0; border-radius: 10px; cursor: pointer; }
+    input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), select, textarea { padding: 10px 12px; font: inherit; border: 2px solid #484f58; border-radius: 10px; }
+  </style>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<label for="code">Change the code and press Run (or Ctrl+Enter). Helpers of this demo: demo()</label>
+<textarea id="code" rows="16" spellcheck="false" autocapitalize="off">&lt;?php
+function replace_deep(mixed $data, string $from, string $to): mixed
+{
+    if (is_string($data)) {
+        // a serialized string inside a string also happens
+        if (is_serialized($data) &amp;&amp; ($inside = @unserialize($data, ['allowed_classes' =&gt; false])) !== false) {
+            return serialize(replace_deep($inside, $from, $to));
+        }
+        return str_replace($from, $to, $data);
+    }
+    return is_array($data) ? array_map(fn ($v) =&gt; replace_deep($v, $from, $to), $data) : $data;
+}
+
+demo(function () {
+    global $wpdb;
+    update_option('pizza_banner', ['image' =&gt; 'http://old.example/pizza.webp', 'title' =&gt; 'Sale']);
+    $raw = fn () =&gt; $wpdb-&gt;get_var("SELECT option_value FROM $wpdb-&gt;options WHERE option_name = 'pizza_banner'");
+    $original = $raw();
+    echo "In the database:\n  $original\n\n";
+
+    // ❌ like many do in phpMyAdmin
+    $broken = str_replace('http://old.example', 'https://new-pizza.example', $original);
+    echo "A simple replacement:\n  $broken\n  reads as: ", var_export(@unserialize($broken), true), "\n\n";
+
+    // ✅ unpack, replace, pack
+    $right = replace_deep($original, 'http://old.example', 'https://new-pizza.example');
+    echo "The right way:\n  $right\n  reads as: ", unserialize($right)['image'], "\n\n";
+
+    // now the whole table of options and posts
+    $changed = 0;
+    foreach ([[$wpdb-&gt;options, 'option_id', 'option_value'], [$wpdb-&gt;posts, 'ID', 'post_content'], [$wpdb-&gt;postmeta, 'meta_id', 'meta_value']] as [$table, $id, $column]) {
+        foreach ($wpdb-&gt;get_results($wpdb-&gt;prepare("SELECT $id id, $column value FROM $table WHERE $column LIKE %s", '%http://localhost%')) as $row) {
+            $new = replace_deep($row-&gt;value, 'http://localhost', 'https://new-pizza.example');
+            if ($new !== $row-&gt;value) {
+                $changed += $wpdb-&gt;update($table, [$column =&gt; $new], [$id =&gt; $row-&gt;id]);
+            }
+        }
+    }
+    wp_cache_flush();
+    echo "Rows changed: $changed\nThe site is now: ", get_option('home'), "\n";
+});</textarea>
+<button type="button" id="run">▶ Run</button>
+<span id="status" role="status">A saved result. Run downloads PHP and WordPress (8 MB)</span>
+<pre id="output" tabindex="0">
+In the database:
+  a:2:{s:5:"image";s:29:"http://old.example/pizza.webp";s:5:"title";s:4:"Sale";}
+
+A simple replacement:
+  a:2:{s:5:"image";s:29:"https://new-pizza.example/pizza.webp";s:5:"title";s:4:"Sale";}
+  reads as: false
+
+The right way:
+  a:2:{s:5:"image";s:36:"https://new-pizza.example/pizza.webp";s:5:"title";s:4:"Sale";}
+  reads as: https://new-pizza.example/pizza.webp
+
+Rows changed: 2
+The site is now: https://new-pizza.example
+</pre>
+  <script src="script.js"></script>
+</body>
+</html>
